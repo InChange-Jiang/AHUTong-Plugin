@@ -39,7 +39,8 @@ android {
 }
 
 // EVERYTHING is compileOnly: the plugin runs against the HOST's copies at runtime.
-// Packaging any of these would create a second set of classes and break the plugin.
+// Packaging any of these would create a second set of classes and break the plugin
+// (lambda Function2 / Compose view-tree tags / androidx internal types).
 dependencies {
     compileOnly(platform("com.ahu.ahutong:plugin-platform:1.0.0"))
     compileOnly("com.ahu.ahutong:plugin-api:1.0.0")
@@ -49,10 +50,17 @@ dependencies {
     compileOnly("androidx.compose.material3:material3")
 }
 
+// Package metadata comes from plugin/ahup.json only -- one place to edit.
 val ahupMetaText = file("ahup.json").readText(Charsets.UTF_8)
-fun ahupField(name: String): String =
-    Regex("\\\"" + name + "\\\"\s*:\s*\\\"([^\\\"]+)\\\"").find(ahupMetaText)!!.groupValues[1]
-
+fun ahupField(name: String): String {
+    val marker = "\"" + name + "\""
+    val at = ahupMetaText.indexOf(marker)
+    require(at >= 0) { "ahup.json is missing field: " + name }
+    val colon = ahupMetaText.indexOf(':', at + marker.length)
+    val start = ahupMetaText.indexOf('"', colon + 1)
+    val end = ahupMetaText.indexOf('"', start + 1)
+    return ahupMetaText.substring(start + 1, end)
+}
 val ahupId = ahupField("id")
 val ahupVersion = ahupField("version")
 
