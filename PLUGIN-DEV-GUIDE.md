@@ -47,6 +47,9 @@ icon.png         小工具页入口图标
 | 网络 | 首次构建需要访问 `google()` / `mavenCentral()` 下载 AGP 与 Compose |
 | Android Studio | 非必需，命令行可完成全部流程 |
 | adb | 仅装机/看日志时需要 |
+| 测试设备 | 支持插件（format 3 / PLUGIN_API_LEVEL 1）的安大通版本 |
+
+安装插件时还需在安大通「小工具 → 插件」中打开 **开发者选项：允许安装插件**。
 
 `java -version` 应显示 17+。若机器上有多个 JDK，设置 `JAVA_HOME` 指向 17+。
 
