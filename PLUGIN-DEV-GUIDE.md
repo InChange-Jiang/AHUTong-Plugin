@@ -155,6 +155,10 @@ template\
    运行期宿主会用 `ahup.json` 覆盖 `meta`（含图标），代码里的值只是占位；
    但 `PluginMeta` 的 `init` 仍会校验 `id` 格式。
 
+插件可以带自己的 `res/`（`plugin/src/main/res/`），`R.xxx` 指向插件自己的资源表；
+**不要引用宿主的 `com.ahu.ahutong.R`**。`PluginIcon.Resource(...)` 只对编译期内置插件有意义，
+运行期插件的小工具图标以包内 `icon.png` 为准。
+
 ### 4.2 构建 + 打包
 
 ```bat
@@ -456,6 +460,8 @@ Photo Picker，不需要权限。读流用 `host.pluginContext.contentResolver.o
 9. 原生库只打 `arm64-v8a`（模板默认）。宿主安装时会从 APK 的 `lib/` 里解出来。
 10. R8 保持开启；入口类的 `-keep` 与 `-dontwarn` 不要删（模板已配好）。
 11. 不要在 `createContentView` 里做网络/IO；在后台线程做，回主线程更新 UI。
+12. 图标文件名保持 `icon.png`：打包任务固定把它写进 ZIP，`ahup.json` 的 `icon` 也要指同一个名字。
+13. 协程用宿主的 `kotlinx-coroutines-android`（模板已 `compileOnly`），不要换成其他并发库。
 
 ---
 

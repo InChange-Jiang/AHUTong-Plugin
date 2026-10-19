@@ -48,6 +48,7 @@ dependencies {
     compileOnly("androidx.compose.ui:ui")
     compileOnly("androidx.compose.foundation:foundation")
     compileOnly("androidx.compose.material3:material3")
+    compileOnly("org.jetbrains.kotlinx:kotlinx-coroutines-android")
 }
 
 // Package metadata comes from plugin/ahup.json only -- one place to edit.
