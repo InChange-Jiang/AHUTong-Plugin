@@ -1,3 +1,4 @@
+import ahup.AhupKeyTask
 import ahup.AhupPackTask
 
 plugins {
@@ -64,13 +65,21 @@ fun ahupField(name: String): String {
 }
 val ahupId = ahupField("id")
 val ahupVersion = ahupField("version")
+val ahupKeyPass = providers.gradleProperty("ahup.keyPass").orElse("ahup-dev")
+val ahupKeystore = file("${System.getProperty("user.home")}/.ahup/keys/$ahupId.p12")
+
+val ahupKey = tasks.register<AhupKeyTask>("ahupKey") {
+    pluginId.set(ahupId)
+    storePass.set(ahupKeyPass)
+    keystoreFile.set(ahupKeystore)
+}
 
 tasks.register<AhupPackTask>("ahupPackage") {
-    dependsOn("assembleRelease")
+    dependsOn("assembleRelease", ahupKey)
     apkFile.set(layout.buildDirectory.file("outputs/apk/release/plugin-release-unsigned.apk"))
     iconFile.set(file("icon.png"))
     metaFile.set(file("ahup.json"))
-    keystoreFile.set(file("${System.getProperty("user.home")}/.ahup/keys/$ahupId.p12"))
-    storePass.set(providers.gradleProperty("ahup.keyPass").orElse("ahup-dev"))
+    keystoreFile.set(ahupKeystore)
+    storePass.set(ahupKeyPass)
     outputFile.set(layout.buildDirectory.file("ahup/$ahupId-$ahupVersion.ahup"))
 }
