@@ -1,0 +1,17 @@
+{
+  "format": 3,
+  "id": "hello_plugin",
+  "title": "Hello Plugin",
+  "summary": "Template sample plugin",
+  "version": "1.0.0",
+  "author": "example",
+  "entryClass": "com.example.helloplugin.HelloPlugin",
+  "capabilities": [],
+  "apiLevel": 1,
+  "sdkVersion": "1.0.0",
+  "tint": "0xFF607D8B",
+  "icon": "icon.png",
+  "signature": "__SIGNATURE__",
+  "signerFingerprint": "__FINGERPRINT__",
+  "signerCert": "__CERT__"
+}
