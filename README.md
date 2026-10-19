@@ -10,7 +10,7 @@
 ## 快速开始
 
 ```bash
-git clone <本仓库地址> my-plugin
+git clone https://github.com/InChange-Jiang/AHUTong-Plugin.git my-plugin
 cd my-plugin
 ./gradlew ahupPackage          # Windows: gradlew.bat ahupPackage
 ```
@@ -100,3 +100,9 @@ adb logcat -s PluginRegistry:V RuntimePluginLoader:V AhupInstaller:V PluginRoute
 
 安装/装载失败的具体原因也会直接显示在小工具页的插件区下方
 （`装载失败：<id>: <异常>`）。常见报错对照见完整文档的「排错」一节。
+
+---
+
+## License
+
+[GPL-3.0](LICENSE)。`sdk-repo/` 中的 `plugin-api` 来自 AHUTong 主程序，遵循同一协议。
