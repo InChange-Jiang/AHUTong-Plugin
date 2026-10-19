@@ -106,13 +106,16 @@ keytool -genkeypair -v ^
 
 ### 2.3 SDK 路径
 
+`local.properties` 是 **git 忽略**的：`xcopy` 派生会带上，`git clone` 出来则没有，需要自己建。
+
 `template\local.properties`：
 
 ```properties
 sdk.dir=C:/Users/InChange_Jiang/AppData/Local/Android/Sdk
 ```
 
-换机器改这一行，或设 `ANDROID_HOME`。
+换机器改这一行，或设 `ANDROID_HOME`。缺这个文件时构建会报
+`SDK location not found`。
 
 ---
 
@@ -170,11 +173,13 @@ gradlew.bat ahupPackage
 
 ```
 > Task :plugin:ahupPackage
-AHUP  C:\Users\InChange_Jiang\Documents\AHUTong-plugins\template\plugin\build\ahup\hello_plugin-1.0.0.ahup  (59786 bytes)
+AHUP  C:\Users\InChange_Jiang\Documents\AHUTong-plugins\template\plugin\build\ahup\hello_plugin-1.0.0.ahup  (59783 bytes)
 signer fingerprint = 369149c9f1d98be26117258b9949581c9c4ba5328c6c45e250b1a32013c8c973
 
 BUILD SUCCESSFUL in 5s
 ```
+
+（字节数随内容微变，59～60 KB 量级属正常；APK 本身只有 7,990 B。）
 
 产物：`plugin\build\ahup\<id>-<version>.ahup`
 （`version` 取自 `ahup.json`。升级时记得同时改 `versionName`。）
@@ -528,6 +533,10 @@ compose-bom 2025.10.01（ui / foundation / material3 / material-icons-extended�
 xcopy /E /I C:\Users\InChange_Jiang\Documents\AHUTong-plugins\template C:\Users\InChange_Jiang\Documents\AHUTong-plugins\my_plugin
 cd /d C:\Users\InChange_Jiang\Documents\AHUTong-plugins\my_plugin
 ```
+
+> 若用 `git clone` 而不是 `xcopy`，先按 §2.3 补 `local.properties`。
+> 上面这套「clone → 改 id/类名 → 生成 key → 打包 → 验签」已用 `flow_test` 实际跑通：
+> `RESULT = PASS`，dex 里只有 6 个类，APK 7,998 B。
 
 1. 改 `plugin\ahup.json`：`id = "my_plugin"`、`title`、`summary`、`author`、
    `entryClass = "com.example.myplugin.MyPlugin"`、`capabilities = ["NETWORK"]`。
