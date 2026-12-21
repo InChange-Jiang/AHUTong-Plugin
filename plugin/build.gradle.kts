@@ -1,5 +1,7 @@
+import ahup.AhupAbiCheckTask
 import ahup.AhupKeyTask
 import ahup.AhupPackTask
+import ahup.AhupSplitStdlibTask
 
 plugins {
     id("com.android.application")
@@ -39,17 +41,82 @@ android {
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 
-// EVERYTHING is compileOnly: the plugin runs against the HOST's copies at runtime.
-// Packaging any of these would create a second set of classes and break the plugin
-// (lambda Function2 / Compose view-tree tags / androidx internal types).
+/*
+ * Two kinds of libraries:
+ *
+ * 1. HOST-PROVIDED (compileOnly): the host hands objects of these classes to the plugin through the
+ *    View tree (lifecycle / savedstate / activity) or names them in its public signatures
+ *    (kotlinx.serialization, parts of the Kotlin stdlib). There is exactly one copy at run time — the
+ *    host's — so a plugin must never package them; compileOnly keeps them on the compiler and R8
+ *    classpath without packaging.
+ * 2. EVERYTHING ELSE (implementation): Compose, coroutines, Coil, OkHttp, your own libraries... are
+ *    packaged into plugin.apk and shrunk by R8 like in a normal app. Use any library and version you
+ *    like; only the host-provided list above is a contract.
+ *
+ * Versions of the host-provided libraries come from the platform BOM (com.ahu.ahutong:plugin-platform),
+ * which mirrors what the host ships. The Kotlin stdlib is split by buildSrc: the host-owned classes go
+ * to (1), the rest to (2).
+ */
+val HOST_PROVIDED = listOf(
+    "androidx.lifecycle" to "lifecycle-common", "androidx.lifecycle" to "lifecycle-runtime",
+    "androidx.lifecycle" to "lifecycle-runtime-ktx", "androidx.lifecycle" to "lifecycle-viewmodel",
+    "androidx.lifecycle" to "lifecycle-viewmodel-ktx", "androidx.lifecycle" to "lifecycle-viewmodel-savedstate",
+    "androidx.savedstate" to "savedstate", "androidx.savedstate" to "savedstate-ktx",
+    "androidx.activity" to "activity", "androidx.activity" to "activity-ktx",
+    "org.jetbrains.kotlinx" to "kotlinx-serialization-core",
+)
+// Same groups, not needed at compile time but never packaged either: lifecycle belongs to the host as a
+// whole (only the Compose glue in those groups — *-compose — is the plugin's).
+val HOST_GROUP_ONLY = listOf(
+    "androidx.lifecycle" to "lifecycle-process", "androidx.lifecycle" to "lifecycle-service",
+    "androidx.lifecycle" to "lifecycle-livedata", "androidx.lifecycle" to "lifecycle-livedata-core",
+    "androidx.lifecycle" to "lifecycle-livedata-core-ktx", "androidx.lifecycle" to "lifecycle-reactivestreams",
+    "androidx.lifecycle" to "lifecycle-common-java8", "androidx.lifecycle" to "lifecycle-common-jvm",
+)
+val PLATFORM = "com.ahu.ahutong:plugin-platform:1.0.1"
+
+configurations.configureEach {
+    if (name in setOf("implementation", "api", "runtimeOnly")) {
+        // Keep host-provided artifacts out of plugin.apk even when another library pulls them in.
+        (HOST_PROVIDED + HOST_GROUP_ONLY).forEach { (group, module) -> exclude(group = group, module = module) }
+        listOf("kotlin-stdlib", "kotlin-stdlib-common", "kotlin-stdlib-jdk7", "kotlin-stdlib-jdk8")
+            .forEach { exclude(group = "org.jetbrains.kotlin", module = it) }
+    }
+}
+
+val stdlibOnly: Configuration by configurations.creating {
+    isTransitive = false
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+        attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment.STANDARD_JVM))
+    }
+}
+
+val splitStdlib by tasks.registering(AhupSplitStdlibTask::class) {
+    stdlibJar.set(layout.file(stdlibOnly.elements.map { it.single().asFile }))
+    bundledJar.set(layout.buildDirectory.file("stdlib/bundled.jar"))
+    hostOwnedJar.set(layout.buildDirectory.file("stdlib/host-owned.jar"))
+}
+
 dependencies {
-    compileOnly(platform("com.ahu.ahutong:plugin-platform:1.0.0"))
-    compileOnly("com.ahu.ahutong:plugin-api:1.0.0")
-    compileOnly(kotlin("stdlib"))
-    compileOnly("androidx.compose.ui:ui")
-    compileOnly("androidx.compose.foundation:foundation")
-    compileOnly("androidx.compose.material3:material3")
-    compileOnly("org.jetbrains.kotlinx:kotlinx-coroutines-android")
+    implementation(platform(PLATFORM))
+    compileOnly(platform(PLATFORM))
+    stdlibOnly(platform(PLATFORM))
+    stdlibOnly("org.jetbrains.kotlin:kotlin-stdlib")
+
+    compileOnly("com.ahu.ahutong:plugin-api:1.0.0")          // the contract: always the host's copy
+    HOST_PROVIDED.forEach { (group, module) -> compileOnly("$group:$module") }
+    compileOnly(files(splitStdlib.flatMap { it.hostOwnedJar }))
+
+    implementation(files(splitStdlib.flatMap { it.bundledJar }))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android")
+    // Need images? implementation("io.coil-kt:coil-compose") — version comes from the platform.
 }
 
 // Package metadata comes from plugin/ahup.json only -- one place to edit.
@@ -67,6 +134,7 @@ val ahupId = ahupField("id")
 val ahupVersion = ahupField("version")
 val ahupKeyPass = providers.gradleProperty("ahup.keyPass").orElse("ahup-dev")
 val ahupKeystore = file("${System.getProperty("user.home")}/.ahup/keys/$ahupId.p12")
+val ahupOutput = layout.buildDirectory.file("ahup/$ahupId-$ahupVersion.ahup")
 
 val ahupKey = tasks.register<AhupKeyTask>("ahupKey") {
     pluginId.set(ahupId)
@@ -81,5 +149,15 @@ tasks.register<AhupPackTask>("ahupPackage") {
     metaFile.set(file("ahup.json"))
     keystoreFile.set(ahupKeystore)
     storePass.set(ahupKeyPass)
-    outputFile.set(layout.buildDirectory.file("ahup/$ahupId-$ahupVersion.ahup"))
+    outputFile.set(ahupOutput)
+}
+
+// Resolves every reference the packaged plugin makes into the host. Run it before shipping, against the
+// released APK:   gradlew ahupAbiCheck -Pahup.hostApk=/path/to/ahutong-release.apk
+val hostApkProperty = providers.gradleProperty("ahup.hostApk")
+tasks.register<AhupAbiCheckTask>("ahupAbiCheck") {
+    dependsOn("ahupPackage")
+    ahupFile.set(ahupOutput)
+    hostApk.set(hostApkProperty.map { layout.projectDirectory.file(it) })
+    reportFile.set(layout.buildDirectory.file("ahup/abi-report.txt"))
 }
