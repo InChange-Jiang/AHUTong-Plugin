@@ -71,7 +71,7 @@ gradlew ahupAbiCheck -Pahup.hostApk=/path/to/ahutong-release.apk
 | JDK | 17+ |
 | Android SDK | platform 36、build-tools 36 |
 | 网络 | 首次构建需访问 Google Maven / Maven Central |
-| 测试设备 | 支持插件（format 3 / PLUGIN_API_LEVEL 1）的安大通版本 |
+| 测试设备 | 安大通 3.5.3 及以上 |
 
 SDK 路径通过 `ANDROID_HOME` 或 `local.properties` 的 `sdk.dir` 指定。
 
