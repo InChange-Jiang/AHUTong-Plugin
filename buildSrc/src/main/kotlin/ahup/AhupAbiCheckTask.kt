@@ -120,6 +120,24 @@ abstract class AhupAbiCheckTask : DefaultTask() {
         // A packaged copy of a host-owned class is a second runtime type (declared interfaces of plugin
         // classes are linked from the plugin's own dex); R8 may have renamed it, so this only catches
         // survivors that kept their name — the exclusion block in build.gradle.kts is the real guard.
+        // A plugin class that implements/extends a host type but lacks one of its abstract members: R8
+        // drops such methods when the host class is not on its library classpath (AbstractMethodError).
+        var abstractMissing = 0
+        for ((desc, info) in pluginClasses) {
+            if (info.isAbstractClass) continue
+            for (sup in info.supers) {
+                if (sup in defined || isBoot(sup) || sup !in hostClasses) continue
+                for (m in abstractMembers(hostClasses, sup)) {
+                    if (hasImplementation(pluginClasses, hostClasses, desc, m)) continue
+                    val expr = "${javaType(desc)} does not implement ${javaType(sup)}.${m.first}${m.second}"
+                    // A member whose signature names a host class R8 renamed (no package left) can never be
+                    // implemented by original name: that is the host's gap, not the plugin's.
+                    val hostGap = protoTypes(m.second).any { t -> val n = nameOf(t); !isBoot(t) && !n.contains('/') }
+                    if (hostGap) warnings += "host gap: $expr"
+                    else { failures += Triple("ABSTRACT", "$expr (R8 dropped it — host library missing from -libraryjars?)", null); abstractMissing++ }
+                }
+            }
+        }
         for (desc in defined.sorted()) {
             if (isShared(desc)) {
                 failures += Triple("BOUNDARY", "plugin packages host-owned class ${javaType(desc)}", null)
@@ -178,6 +196,36 @@ abstract class AhupAbiCheckTask : DefaultTask() {
             queue += info.supers
         }
         return "MEMBER"
+    }
+
+    /** Members declared without a body anywhere in the host hierarchy of [start]. */
+    private fun abstractMembers(classes: Map<String, Dex.Cls>, start: String): Set<Pair<String, String>> {
+        val out = HashSet<Pair<String, String>>()
+        val seen = HashSet<String>()
+        val queue = ArrayDeque<String>()
+        queue += start
+        while (queue.isNotEmpty()) {
+            val d = queue.removeFirst()
+            if (!seen.add(d) || isBoot(d)) continue
+            val c = classes[d] ?: continue
+            for (m in c.methods) if (m !in c.bodies) out += m
+            queue += c.supers
+        }
+        return out
+    }
+
+    private fun hasImplementation(plugin: Map<String, Dex.Cls>, host: Map<String, Dex.Cls>, start: String, want: Pair<String, String>): Boolean {
+        val seen = HashSet<String>()
+        val queue = ArrayDeque<String>()
+        queue += start
+        while (queue.isNotEmpty()) {
+            val d = queue.removeFirst()
+            if (!seen.add(d) || isBoot(d)) continue
+            val c = plugin[d] ?: host[d] ?: continue
+            if (want in c.bodies) return true
+            queue += c.supers
+        }
+        return false
     }
 
     private val TYPE_TOKEN = Regex("\\[*L[^;]+;|\\[*[JIZVFDBSC]")
@@ -252,7 +300,8 @@ abstract class AhupAbiCheckTask : DefaultTask() {
 
 /** Minimal dex reader: class definitions with their supers / members, plus the raw reference tables. */
 internal class Dex(private val buf: ByteArray) {
-    class Cls(val supers: List<String>, val methods: Set<Pair<String, String>>, val fields: Set<Pair<String, String>>)
+    class Cls(val supers: List<String>, val methods: Set<Pair<String, String>>, val fields: Set<Pair<String, String>>,
+             val bodies: Set<Pair<String, String>>, val isAbstractClass: Boolean)
 
     private fun u32(off: Int) = (buf[off].toInt() and 0xFF) or ((buf[off + 1].toInt() and 0xFF) shl 8) or
         ((buf[off + 2].toInt() and 0xFF) shl 16) or ((buf[off + 3].toInt() and 0xFF) shl 24)
@@ -313,6 +362,7 @@ internal class Dex(private val buf: ByteArray) {
         for (i in 0 until csize) {
             val base = coff + 32 * i
             val desc = typeNames[u32(base)]
+            val access = u32(base + 4)
             val superIdx = u32(base + 8)
             val ifacesOff = u32(base + 12)
             val dataOff = u32(base + 24)
@@ -323,6 +373,7 @@ internal class Dex(private val buf: ByteArray) {
                 for (k in 0 until n) supers += typeNames[u16(ifacesOff + 4 + 2 * k)]
             }
             val methods = HashSet<Pair<String, String>>()
+            val bodies = HashSet<Pair<String, String>>()
             val fields = HashSet<Pair<String, String>>()
             if (dataOff != 0) {
                 var pos = dataOff
@@ -343,14 +394,15 @@ internal class Dex(private val buf: ByteArray) {
                     for (k in 0 until count) {
                         val (d, p1) = uleb(pos); pos = p1
                         val (_, p2) = uleb(pos); pos = p2
-                        val (_, p3) = uleb(pos); pos = p3
+                        val (code, p3) = uleb(pos); pos = p3
                         methodIdx += d
                         val m = methodIds[methodIdx]
                         methods += m.second to m.third
+                        if (code != 0) bodies += m.second to m.third
                     }
                 }
             }
-            map[desc] = Cls(supers, methods, fields)
+            map[desc] = Cls(supers, methods, fields, bodies, (access and 0x400) != 0 || (access and 0x200) != 0)
         }
         classes = map
     }

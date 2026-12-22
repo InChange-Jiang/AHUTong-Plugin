@@ -1,4 +1,5 @@
 import ahup.AhupAbiCheckTask
+import ahup.AhupHostLibraryRulesTask
 import ahup.AhupKeyTask
 import ahup.AhupPackTask
 import ahup.AhupSplitStdlibTask
@@ -31,9 +32,12 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // The third file is generated: host-provided classes as `-libraryjars`, so R8 keeps every
+            // method that implements/overrides them (see AhupHostLibraryRulesTask).
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                "proguard-rules.pro",
+                layout.buildDirectory.file("ahup/host-library.pro").get().asFile
             )
         }
     }
@@ -101,11 +105,40 @@ val splitStdlib by tasks.registering(AhupSplitStdlibTask::class) {
     hostOwnedJar.set(layout.buildDirectory.file("stdlib/host-owned.jar"))
 }
 
+// R8 must see the host-provided classes as library jars, otherwise it drops the methods that implement
+// them (AbstractMethodError at runtime). The rules file is generated before minification.
+val hostLibs: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_API))
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+        attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment.ANDROID))
+    }
+    // the stdlib pieces come from the split jars, never as a whole stdlib on R8's library path
+    exclude(group = "org.jetbrains.kotlin")
+    // coroutines are the plugin's own program classes; only their host-side callers are library here
+    exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-android")
+    exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-core")
+    exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-core-jvm")
+    exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-bom")
+}
+val hostLibraryRules by tasks.registering(AhupHostLibraryRulesTask::class) {
+    hostArtifacts.from(hostLibs)
+    moduleNames.set(HOST_PROVIDED.map { it.second })
+    hostOwnedStdlib.set(splitStdlib.flatMap { it.hostOwnedJar })
+    extractedDir.set(layout.buildDirectory.dir("ahup/host-libs"))
+    rulesFile.set(layout.buildDirectory.file("ahup/host-library.pro"))
+}
+tasks.matching { it.name == "minifyReleaseWithR8" }.configureEach { dependsOn(hostLibraryRules) }
+
 dependencies {
     implementation(platform(PLATFORM))
     compileOnly(platform(PLATFORM))
     stdlibOnly(platform(PLATFORM))
     stdlibOnly("org.jetbrains.kotlin:kotlin-stdlib")
+    hostLibs(platform(PLATFORM))
+    HOST_PROVIDED.forEach { (group, module) -> hostLibs("$group:$module") }
 
     compileOnly("com.ahu.ahutong:plugin-api:1.0.0")          // the contract: always the host's copy
     HOST_PROVIDED.forEach { (group, module) -> compileOnly("$group:$module") }

@@ -230,6 +230,7 @@ gradlew ahupAbiCheck -Pahup.hostApk=/path/to/ahutong-release.apk
 | `IDENTITY` | 签名里出现插件也打包了的类 | 该类应由宿主提供，检查依赖块 |
 | `BOUNDARY` | 插件打包了宿主拥有的类 | 同上 |
 | `BASE` | 插件某个类的父类/接口两边都没有 | 依赖缺失 |
+| `ABSTRACT` | 插件类实现了宿主的类型，却缺一个抽象方法 | R8 没拿到宿主库：恢复 `ahupHostLibraryRules` 与 `proguardFiles` 第三个文件 |
 | `documented-unsupported ... (warning)` | 调了 §5.10 里按名字能解析、运行期会崩的 API | 换成替代写法 |
 
 ---
@@ -248,9 +249,10 @@ gradlew ahupAbiCheck -Pahup.hostApk=/path/to/ahutong-release.apk
 │  ├─ AhupPackTask.kt           # 签名 + 打 ZIP
 │  ├─ AhupKeyTask.kt            # 首次构建自动生成密钥
 │  ├─ AhupSplitStdlibTask.kt    # 把标准库拆成「宿主拥有」和「随插件打包」两半
+│  ├─ AhupHostLibraryRulesTask.kt # 生成 -libraryjars：让 R8 认识宿主提供的类
 │  └─ AhupAbiCheckTask.kt       # ahupAbiCheck：对着宿主 APK 核对引用
 └─ plugin/
-   ├─ build.gradle.kts          # 依赖分两类 + 排除块 + ahupPackage / ahupAbiCheck 任务
+   ├─ build.gradle.kts          # 依赖分两类 + 排除块 + R8 库规则 + ahupPackage / ahupAbiCheck 任务
    ├─ ahup.json                 # ★ 元数据的唯一来源
    ├─ proguard-rules.pro        # 入口类 keep
    ├─ icon.png                  # 小工具页图标
@@ -300,9 +302,11 @@ gradlew ahupAbiCheck -Pahup.hostApk=/path/to/ahutong-release.apk
 普通库（OkHttp、Retrofit、Room、navigation-compose、Coil……）和普通 Android 工程一样写
 `implementation`，版本自己定；Compose 系列的版本来自 `plugin-platform`，不用写。
 
-`plugin/build.gradle.kts` 里的 `HOST_PROVIDED`、`HOST_GROUP_ONLY`、`configurations { exclude ... }`
-这一块和 `compileOnly(files(...host-owned...))` / `implementation(files(...bundled...))` 两行**不要动**——
-那是「哪些类由宿主提供」的边界。只有宿主发布新版 SDK 时，这一块才会跟着变。
+`plugin/build.gradle.kts` 里的 `HOST_PROVIDED`、`HOST_GROUP_ONLY`、`hostLibs`、`configurations { exclude ... }`
+这一块，`compileOnly(files(...host-owned...))` / `implementation(files(...bundled...))` 两行，以及
+`proguardFiles(...)` 的第三个文件（`ahupHostLibraryRules` 生成的 `-libraryjars`）**不要动**——那是
+「哪些类由宿主提供」的边界，并且让 R8 在裁剪时认识这些类：少了它，R8 会把实现宿主接口的方法
+（`onStateChanged` 这类）当死代码删掉，插件装得上、一点开就 `AbstractMethodError`。只有宿主发布新版 SDK 时才会变。
 
 ### 4.4 构建、验签、装机
 
@@ -557,6 +561,7 @@ host.pluginContext.contentResolver.openInputStream(uri)
 | `E_SIGNER_CHANGED` | key 变了 / id 被占用 | 先在 App 内卸载旧版 |
 | 装上了但卡片不出现 | 开发者开关关闭 / 装载失败 | 看插件区 `装载失败：...` 或 logcat |
 | 点击闪退 `ClassCastException ... Function2` / `ArrayStoreException ... ProvidedValue` / `IncompatibleClassChangeError` | 插件打包了宿主提供的类（某个依赖带进了整个 kotlin-stdlib，或边界库被改成 `implementation`） | 保留排除块；跑 `ahupAbiCheck` 看 `BOUNDARY` / `IDENTITY` |
+| 点击闪退 `AbstractMethodError ... onStateChanged` 之类 | R8 删掉了实现宿主接口的方法：`-libraryjars` 规则丢了 | 恢复 `ahupHostLibraryRules` / `proguardFiles` 第三个文件；`ahupAbiCheck` 会以 `ABSTRACT` 标出 |
 | 点击闪退 `NoClassDefFoundError` / `NoSuchMethodError` | 用了宿主没有按原名提供的库，或调了 §5.10 的 API | 自带的库改成 `implementation`；对照 §5.10 |
 | 装载失败 `未实现 AhuPlugin` | 打包了契约 | 契约必须是 `compileOnly` |
 | `ahupAbiCheck` FAILED | 调了宿主没有的成员 / 打包了宿主的类 | 看 `abi-report.txt`，按 §2.6 的表处理 |
@@ -613,6 +618,7 @@ host.pluginContext.contentResolver.openInputStream(uri)
 | R8 规则 | `plugin/proguard-rules.pro` |
 | 打包逻辑 | `buildSrc/src/main/kotlin/ahup/AhupPackTask.kt`（一般不动） |
 | 标准库拆分 | `buildSrc/src/main/kotlin/ahup/AhupSplitStdlibTask.kt`（一般不动） |
+| R8 库规则 | `buildSrc/src/main/kotlin/ahup/AhupHostLibraryRulesTask.kt`（一般不动） |
 | ABI 核对 | `buildSrc/src/main/kotlin/ahup/AhupAbiCheckTask.kt`（一般不动） |
 | 验签工具 | `tools/AhupCheck.java` |
 | 宿主库版本 | `sdk-repo/com/ahu/ahutong/plugin-platform/` |
